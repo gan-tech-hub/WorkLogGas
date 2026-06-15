@@ -14,7 +14,8 @@ const EMAIL_ADDRESS = PROPS.getProperty("EMAIL_ADDRESS");
 // 📥 データ取得
 // ==============================
 function fetchWorkLogs() {
-  const url = `${SUPABASE_URL}/rest/v1/work_logs?select=*`;
+  const today = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy-MM-dd");
+  const url = `${SUPABASE_URL}/rest/v1/reports?select=*&date=eq.${today}&order=date.asc`;
 
   const options = {
     method: "get",
@@ -26,6 +27,7 @@ function fetchWorkLogs() {
   };
 
   const response = UrlFetchApp.fetch(url, options);
+  console.log(`対象日: ${today}`);
   return JSON.parse(response.getContentText());
 }
 
@@ -35,15 +37,15 @@ function fetchWorkLogs() {
 // ==============================
 function refineWorkLogs(logs) {
   return logs.map(log => {
-    let content = log.content;
+    let task = log.task;
 
-    if (content.includes("MTG")) content = "ミーティング";
-    else if (content.includes("API")) content = "API開発";
-    else if (content.includes("仕様")) content = "仕様レビュー";
+    if (task.includes("MTG")) task = "ミーティング";
+    else if (task.includes("API")) task = "API開発";
+    else if (task.includes("仕様")) task = "仕様レビュー";
 
     return {
       ...log,
-      refined_content: content
+      refined_content: task
     };
   });
 }
@@ -101,15 +103,15 @@ function outputToSpreadsheet(refinedLogs) {
   sheet.clear();
 
   // ヘッダー
-  const headers = ["日付", "作業内容", "クレンジング後", "時間（分）"];
+  const headers = ["日付", "作業内容", "クレンジング後", "時間（h）"];
   sheet.appendRow(headers);
 
   // データを配列化
   const rows = refinedLogs.map(log => [
-    log.work_date,
-    log.content,
+    log.date,
+    log.task,
     log.refined_content,
-    log.duration
+    log.hours
   ]);
 
   // 一括書き込み
@@ -126,7 +128,7 @@ function refineWithAI(logs) {
   if (!logs || logs.length === 0) return [];
 
   // 入力データ整形（改行区切り）
-  const contents = logs.map(log => log.content).join("\n");
+  const contents = logs.map(log => log.task).join("\n");
 
   const prompt = `
 以下の作業内容を、それぞれ1行ずつ業務ログ用の簡潔なラベルに変換してください。
@@ -167,7 +169,7 @@ ${contents}
   // logsにマージ
   return logs.map((log, index) => ({
     ...log,
-    refined_content: outputs[index] || log.content
+    refined_content: outputs[index] || log.task
   }));
 }
 
@@ -181,15 +183,15 @@ function generateReport(logs) {
   let total = 0;
 
   const lines = logs.map(log => {
-    total += log.duration;
-    return `・${log.refined_content}（${log.duration}分）`;
+    total += Number(log.hours || 0);
+    return `・${log.refined_content}（${log.hours}時間）`;
   });
 
   // カテゴリ分析
   const categorySummary = analyzeCategories(logs);
 
   const categoryLines = Object.entries(categorySummary)
-    .map(([key, value]) => `・${key}：${value}分`);
+    .map(([key, value]) => `・${key}：${value}時間`);
 
   const report = `
 本日の業務
@@ -197,7 +199,7 @@ function generateReport(logs) {
 【日ごと】
 ${lines.join("\n")}
 
-合計：${total}分
+合計：${total}時間
 
 【カテゴリ別】
 ${categoryLines.join("\n")}
@@ -261,7 +263,7 @@ function analyzeCategories(logs) {
       summary[key] = 0;
     }
 
-    summary[key] += log.duration;
+    summary[key] += Number(log.hours || 0);
   });
 
   return summary;
